@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<!-- saved from url=(0117)file:///C:/Users/User/.codex/visualizations/2026/11/20/01a1fa9b-9b07-7e71-b025-78a72def7718/apresentacao-projeto.html -->
+<html lang="pt-BR"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Central de Arquivos | Apresentação</title>
+    <style>
+        :root { --ink:#0b1730; --muted:#64748b; --primary:#4f46e5; --soft:#eef0ff; --line:#dbe4ef; --bg:#f8fafc; --green:#14804a; }
+        * { box-sizing:border-box; }
+        body { margin:0; min-height:100vh; overflow:hidden; color:var(--ink); background:var(--bg); font-family:Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        .deck { position:relative; min-height:100vh; }
+        .slide { display:none; width:100vw; min-height:100vh; padding:clamp(28px,6vw,76px) clamp(28px,9vw,150px) 100px; align-content:center; }
+        .slide.ativo { display:grid; animation:entrada .35s ease both; }
+        @keyframes entrada { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+        .eyebrow { margin:0 0 18px; color:var(--primary); font-size:.8rem; font-weight:800; letter-spacing:.14em; text-transform:uppercase; }
+        h1 { max-width:900px; margin:0 0 18px; font-size:clamp(2.5rem,7vw,6rem); line-height:.98; letter-spacing:-.06em; }
+        h2 { margin:0 0 28px; font-size:clamp(2rem,4.6vw,4rem); line-height:1.02; letter-spacing:-.04em; }
+        h3 { margin:0 0 12px; font-size:1.2rem; }
+        p { max-width:780px; margin:0; color:#334155; font-size:clamp(1rem,1.7vw,1.35rem); line-height:1.5; }
+        .subtitulo { color:var(--muted); font-size:clamp(1.1rem,2vw,1.5rem); }
+        .nomes { margin-top:46px; color:var(--muted); font-size:1.05rem; }
+        .marca { display:inline-grid; width:70px; height:70px; margin-bottom:32px; place-items:center; border-radius:20px; color:#fff; background:var(--primary); box-shadow:0 14px 28px #4f46e540; font-size:2rem; }
+        .antes-depois { display:grid; grid-template-columns:1fr auto 1fr; gap:18px; align-items:stretch; max-width:1050px; }
+        .bloco { padding:26px; border:1px solid var(--line); border-radius:18px; background:#fff; box-shadow:0 5px 16px #0f172a0b; }
+        .bloco.antes { border-color:#f0caca; }
+        .bloco.depois { border-color:#c8e8d5; }
+        .rotulo { margin-bottom:14px; color:var(--muted); font-size:.75rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; }
+        .bloco.depois .rotulo { color:var(--green); }
+        .bloco.antes .rotulo { color:#b42318; }
+        .bloco ul, .checklist { margin:0; padding-left:20px; color:#334155; line-height:1.8; font-size:1.03rem; }
+        .mais { display:grid; place-items:center; color:var(--primary); font-size:2rem; font-weight:800; }
+        .fluxo { display:flex; flex-wrap:wrap; gap:12px; align-items:center; max-width:1100px; }
+        .etapa { min-width:155px; padding:22px 18px; border:1px solid var(--line); border-radius:16px; background:#fff; text-align:center; box-shadow:0 5px 16px #0f172a0b; }
+        .etapa strong { display:block; margin-bottom:7px; }
+        .etapa small { color:var(--muted); }
+        .seta { color:var(--primary); font-size:1.7rem; }
+        .comando { display:inline-block; margin-top:26px; padding:14px 18px; border-radius:12px; color:#e0e7ff; background:#111827; font:500 .95rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .atividade { max-width:1100px; padding:30px; border-radius:26px; background:linear-gradient(135deg,#fff 0%,var(--soft) 100%); box-shadow:0 18px 45px #0f172a12; }
+        .atividade.s3 { --primary:#2563eb; --soft:#eaf4ff; }
+        .atividade.dynamo { --primary:#9333ea; --soft:#f5edff; }
+        .atividade.lambda { --primary:#ea580c; --soft:#fff2e8; }
+        .atividade.mensageria { --primary:#0f766e; --soft:#e6f6f4; }
+        .atividade .eyebrow { color:var(--primary); }
+        .tabs { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 20px; }
+        .tab { min-width:auto; height:auto; padding:10px 15px; border:1px solid var(--line); border-radius:10px; color:var(--muted); background:#fff; }
+        .tab.ativo { border-color:var(--primary); color:#fff; background:var(--primary); }
+        .painel { display:none; }
+        .painel.ativo { display:block; animation:entrada .2s ease both; }
+        .codigo { margin:0; padding:22px; overflow:auto; border-radius:16px; color:#dbeafe; background:#111827; font:500 .9rem/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; }
+        .comentario { color:#94a3b8; }
+        code { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:.9em; }
+        .mudanca { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+        .mudanca .bloco { min-height:180px; }
+        .marcador { display:inline-block; margin-top:16px; padding:7px 10px; border-radius:999px; color:var(--primary); background:#fff; font-size:.8rem; font-weight:800; }
+        .grade { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; max-width:1050px; }
+        .numero { display:inline-grid; width:38px; height:38px; margin-bottom:18px; place-items:center; border-radius:12px; color:#fff; background:var(--primary); font-weight:800; }
+        .rodape { position:fixed; right:28px; bottom:24px; left:28px; display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:.85rem; }
+        .controles { display:flex; gap:8px; }
+        button { min-width:38px; height:38px; border:1px solid var(--line); border-radius:10px; color:var(--ink); background:#fff; cursor:pointer; font-weight:700; }
+        button:hover { border-color:var(--primary); color:var(--primary); }
+        .barra { position:fixed; top:0; left:0; height:4px; width:0; background:var(--primary); transition:width .25s ease; }
+        @media (max-width:700px) { .slide { padding:34px 24px 94px; } .antes-depois, .grade, .mudanca { grid-template-columns:1fr; } .mais { transform:rotate(90deg); } .fluxo { display:grid; grid-template-columns:1fr; width:100%; } .seta { transform:rotate(90deg); text-align:center; } .etapa { width:100%; } }
+    </style>
+</head>
+<body>
+<div class="deck" aria-live="polite">
+    <div class="barra" id="barra"></div>
+
+    <section class="slide ativo">
+        <div>
+            <div class="marca">↑</div>
+            <p class="eyebrow">Projeto web com serviços AWS locais</p>
+            <h1>Central de Arquivos</h1>
+            <p class="subtitulo">Do upload simples ao processamento automático de imagens.</p>
+            <p class="nomes">Ana Laressa · Taylanne</p>
+        </div>
+    </section>
+
+    <section class="slide">
+        <div>
+            <p class="eyebrow">O ponto de partida</p>
+            <h2>O projeto já tinha uma base web</h2>
+            <div class="antes-depois">
+                <div class="bloco antes"><div class="rotulo">Antes</div><ul><li>Django com tela de upload</li><li>Banco PostgreSQL disponível</li><li>Fluxo sem serviços AWS locais</li></ul></div>
+                <div class="mais">+</div>
+                <div class="bloco depois"><div class="rotulo">Objetivo</div><ul><li>Armazenar arquivos no S3</li><li>Autenticar usuários no DynamoDB</li><li>Processar imagens com Lambda</li></ul></div>
+            </div>
+        </div>
+    </section>
+
+    <section class="slide"><div class="atividade s3">
+        <p class="eyebrow">Atividade 1 · S3</p><h2>Arquivos no armazenamento de objetos</h2>
+        <div class="tabs"><button class="tab ativo" data-painel="s3-antes">Antes</button><button class="tab" data-painel="s3-depois">Depois</button><button class="tab" data-painel="s3-comandos">Comandos</button></div>
+        <div class="painel ativo" id="s3-antes"><div class="mudanca"><div class="bloco antes"><div class="rotulo">O projeto já tinha</div><ul><li>Tela Django para selecionar arquivo</li><li>Fluxo web básico</li><li>PostgreSQL disponível</li></ul></div><div class="bloco"><div class="rotulo">Ainda faltava</div><ul><li>Bucket S3</li><li>Upload externo ao banco</li><li>Download pelo armazenamento</li></ul></div></div></div>
+        <div class="painel" id="s3-depois"><div class="mudanca"><div class="bloco depois"><div class="rotulo">O que foi adicionado</div><ul><li>LocalStack com serviço S3</li><li>Bucket de arquivos originais</li><li>Chave S3 salva no PostgreSQL</li></ul></div><div class="bloco"><div class="rotulo">Resultado</div><ul><li>Upload e listagem</li><li>Download do original</li><li>Exclusão no S3 e no banco</li></ul></div></div><span class="marcador">Arquivos continuam disponíveis no armazenamento</span></div>
+        <div class="painel" id="s3-comandos"><pre class="codigo"><span class="comentario"># Subir serviços</span>
+docker compose up -d --build
+
+<span class="comentario"># Conferir S3 e metadados</span>
+bash scripts/ver-s3.sh
+bash scripts/ver-arquivos-db.sh</pre></div>
+    </div></section>
+
+    <section class="slide"><div class="atividade dynamo">
+        <p class="eyebrow">Atividade 2 · DynamoDB</p><h2>Contas e acesso por usuário</h2>
+        <div class="tabs"><button class="tab ativo" data-painel="db-antes">Antes</button><button class="tab" data-painel="db-depois">Depois</button><button class="tab" data-painel="db-comandos">Comandos</button></div>
+        <div class="painel ativo" id="db-antes"><div class="mudanca"><div class="bloco antes"><div class="rotulo">O projeto já tinha</div><ul><li>Banco PostgreSQL para metadados</li><li>Tela Django</li><li>Fluxo de arquivos sem contas</li></ul></div><div class="bloco"><div class="rotulo">Ainda faltava</div><ul><li>Cadastro de usuários</li><li>Autenticação</li><li>Arquivos protegidos por proprietário</li></ul></div></div></div>
+        <div class="painel" id="db-depois"><div class="mudanca"><div class="bloco depois"><div class="rotulo">O que foi adicionado</div><ul><li>Tabela <strong>usuarios</strong> no DynamoDB</li><li>Cadastro e hash de senha</li><li>Login por e-mail</li></ul></div><div class="bloco"><div class="rotulo">Proteção</div><ul><li>Sessão identifica o usuário</li><li>Consulta filtra por proprietário</li><li>Cada usuário vê seus arquivos</li></ul></div></div></div>
+        <div class="painel" id="db-comandos"><pre class="codigo"><span class="comentario"># Criar e consultar a tabela</span>
+bash scripts/criar-tabela-usuarios.sh
+bash scripts/ver-dynamodb.sh
+bash scripts/ver-usuarios.sh</pre></div>
+    </div></section>
+
+    <section class="slide"><div class="atividade lambda">
+        <p class="eyebrow">Atividade 3 · Lambda</p><h2>Processamento automático de imagens</h2>
+        <div class="tabs"><button class="tab ativo" data-painel="lambda-antes">Antes</button><button class="tab" data-painel="lambda-depois">Depois</button><button class="tab" data-painel="lambda-comandos">Código e comandos</button></div>
+        <div class="painel ativo" id="lambda-antes"><div class="mudanca"><div class="bloco antes"><div class="rotulo">O projeto já tinha</div><ul><li>Upload do arquivo original</li><li>Bucket de armazenamento</li><li>Download manual</li></ul></div><div class="bloco"><div class="rotulo">Ainda faltava</div><ul><li>Processamento automático</li><li>Versão reduzida da imagem</li><li>Segundo bucket para o resultado</li></ul></div></div></div>
+        <div class="painel" id="lambda-depois"><div class="mudanca"><div class="bloco depois"><div class="rotulo">O que foi adicionado</div><ul><li>Evento S3 ObjectCreated via SNS e SQS</li><li>Lambda assíncrona</li><li>Miniatura até 300x300 em JPEG</li></ul></div><div class="bloco"><div class="rotulo">Resultado</div><ul><li>Original mantém nome e formato</li><li>Miniatura usa `_miniatura.jpg`</li><li>PDF e documentos continuam intactos</li></ul></div></div></div>
+        <div class="painel" id="lambda-comandos"><pre class="codigo"><span class="comentario"># Ver miniaturas geradas</span>
+bash scripts/ver-processados.sh
+
+<span class="comentario"># Trecho central da Lambda</span>
+imagem.thumbnail((300, 300))
+imagem.save(saida, format="JPEG", quality=85)
+
+<span class="comentario"># Corrige nomes com espaços</span>
+chave = unquote_plus(event_key)</pre></div>
+    </div></section>
+
+    <section class="slide"><div class="atividade mensageria">
+        <p class="eyebrow">Mensageria · SNS + SQS</p><h2>Da notificação direta para uma fila</h2>
+        <div class="tabs"><button class="tab ativo" data-painel="msg-antes">Antes</button><button class="tab" data-painel="msg-depois">Depois</button><button class="tab" data-painel="msg-comandos">Código e comandos</button></div>
+        <div class="painel ativo" id="msg-antes"><div class="mudanca"><div class="bloco antes"><div class="rotulo">O projeto já tinha</div><ul><li>S3 chamando a Lambda direto</li><li>Upload sem fila de mensagens</li><li>Falha sem nova tentativa</li></ul></div><div class="bloco"><div class="rotulo">Ainda faltava</div><ul><li>Desacoplar origem e processamento</li><li>Retry automático com limite</li><li>Dead letter queue para falhas</li></ul></div></div></div>
+        <div class="painel" id="msg-depois"><div class="mudanca"><div class="bloco depois"><div class="rotulo">O que foi adicionado</div><ul><li>Tópico <strong>imagens-enviadas</strong></li><li>Fila <strong>fila-processamento</strong> e DLQ</li><li>Event source mapping para a Lambda</li></ul></div><div class="bloco"><div class="rotulo">Resultado</div><ul><li>S3 publica e não acopla com a Lambda</li><li>3 falhas seguidas vão para a DLQ</li><li>Cada uso marcado com <code># SNS/SQS:</code></li></ul></div></div><span class="marcador">Passo a passo completo em anotações.md</span></div>
+        <div class="painel" id="msg-comandos"><pre class="codigo"><span class="comentario"># init_aws.py liga as peças na subida da stack</span>
+sns.subscribe(TopicArn=topico, Protocol="sqs", Endpoint=arn_fila)
+lambda.create_event_source_mapping(EventSourceArn=arn_fila)
+
+<span class="comentario"># A S3 passa a publicar no tópico, não na Lambda</span>
+TopicConfigurations: [{TopicArn: topico, Events: ["s3:ObjectCreated:*"]}]
+
+<span class="comentario"># Conferir tópico, filas e mapeamento</span>
+bash scripts/ver-filas.sh</pre></div>
+    </div></section>
+
+    <section class="slide">
+        <div>
+            <p class="eyebrow">Fluxo completo</p>
+            <h2>O caminho de uma imagem</h2>
+            <div class="fluxo">
+                <div class="etapa"><strong>1. Usuário</strong><small>Seleciona a imagem</small></div><span class="seta">→</span>
+                <div class="etapa"><strong>2. Django</strong><small>Valida e envia</small></div><span class="seta">→</span>
+                <div class="etapa"><strong>3. S3 original</strong><small>Armazena o arquivo</small></div><span class="seta">→</span>
+                <div class="etapa"><strong>4. SNS + SQS</strong><small>Notifica e enfileira</small></div><span class="seta">→</span>
+                <div class="etapa"><strong>5. Lambda</strong><small>Processa em segundo plano</small></div><span class="seta">→</span>
+                <div class="etapa"><strong>6. S3 processados</strong><small>Guarda a miniatura</small></div>
+            </div>
+        </div>
+    </section>
+
+    <section class="slide">
+        <div>
+            <div class="marca">✓</div>
+            <p class="eyebrow">Resultado</p>
+            <h2>Uma aplicação web completa com AWS simulado localmente</h2>
+            <p class="subtitulo">S3 para arquivos · DynamoDB para usuários · SNS e SQS acionam a Lambda</p>
+            <p class="nomes">Ana Laressa · Taylanne</p>
+        </div>
+    </section>
+</div>
+
+<div class="rodape"><span id="contador">1 / 8</span><div class="controles"><button id="anterior" aria-label="Slide anterior">←</button><button id="proximo" aria-label="Próximo slide">→</button></div></div>
+<script>
+    const slides = [...document.querySelectorAll('.slide')];
+    let atual = 0;
+    function mostrar(indice) {
+        atual = (indice + slides.length) % slides.length;
+        slides.forEach((slide, i) => slide.classList.toggle('ativo', i === atual));
+        document.getElementById('contador').textContent = `${atual + 1} / ${slides.length}`;
+        document.getElementById('barra').style.width = `${((atual + 1) / slides.length) * 100}%`;
+    }
+    document.getElementById('anterior').onclick = () => mostrar(atual - 1);
+    document.getElementById('proximo').onclick = () => mostrar(atual + 1);
+    document.querySelectorAll('.tabs').forEach((grupo) => {
+        grupo.querySelectorAll('.tab').forEach((botao) => botao.addEventListener('click', () => {
+            const painel = botao.dataset.painel;
+            grupo.querySelectorAll('.tab').forEach((item) => item.classList.toggle('ativo', item === botao));
+            const atividade = grupo.closest('.atividade');
+            atividade.querySelectorAll('.painel').forEach((item) => item.classList.toggle('ativo', item.id === painel));
+        }));
+    });
+    document.addEventListener('keydown', (evento) => {
+        if (evento.key === 'ArrowRight' || evento.key === ' ') mostrar(atual + 1);
+        if (evento.key === 'ArrowLeft') mostrar(atual - 1);
+        if (evento.key === 'Home') mostrar(0);
+        if (evento.key === 'End') mostrar(slides.length - 1);
+    });
+</script>
+
+
+</body></html>

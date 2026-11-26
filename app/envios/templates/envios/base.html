@@ -4,46 +4,23 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block titulo %}Central de Arquivos{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'envios/estilos.css' %}?v=20261120">
+    <title>Central de Arquivos</title>
+    <link rel="stylesheet" href="{% static 'envios/estilos.css' %}?v=20261120-4">
 </head>
-<body>
-    <div class="pagina">
-        <header class="topo">
-            <div class="marca">
-                <h1>Central de Arquivos</h1>
-                <p>Django · S3 · DynamoDB · Lambda</p>
-            </div>
-
-            <nav class="navegacao" aria-label="Navegação principal">
-                {% if request.usuario %}
-                    <span class="usuario">Olá, <strong>{{ request.usuario.nome }}</strong></span>
-                    <form method="post" action="{% url 'logout' %}" class="form-sair">
-                        {% csrf_token %}
-                        <button class="nav-link botao-sair" type="submit">Sair</button>
-                    </form>
-                {% else %}
-                    <a class="nav-link" href="{% url 'login' %}">Entrar</a>
-                    <a class="nav-link destaque" href="{% url 'cadastro' %}">Criar conta</a>
-                {% endif %}
-            </nav>
+<body class="{% block classe_body %}{% endblock %}">
+    <main class="pagina">
+        {% block cabecalho %}
+        <header class="cabecalho">
+            <h1>Upload de Arquivos</h1>
+            {% if request.session.usuario %}
+            <p>Olá, {{ request.session.usuario.nome }} · <a href="{% url 'logout' %}">Sair</a></p>
+            {% endif %}
         </header>
+        {% endblock %}
 
-        {% if messages %}
-        <div class="mensagens">
-            {% for message in messages %}
-            <div class="mensagem mensagem-{{ message.tags }}">{{ message }}</div>
-            {% endfor %}
-        </div>
-        {% endif %}
+        {% if messages %}{% for message in messages %}<div class="mensagem mensagem-{{ message.tags }}">{{ message }}</div>{% endfor %}{% endif %}
 
         {% block conteudo %}{% endblock %}
-
-        <footer class="rodape">
-            <span>Imagens no Amazon S3 simulado pelo LocalStack.</span>
-            <span>Contas no DynamoDB · Miniaturas geradas por AWS Lambda.</span>
-        </footer>
-    </div>
-    <script src="{% static 'envios/app.js' %}?v=20261120" defer></script>
+    </main>
 </body>
 </html>

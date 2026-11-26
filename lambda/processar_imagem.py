@@ -1,151 +1,122 @@
-"""Função AWS Lambda que gera miniaturas das imagens enviadas ao S3.
-
-Gatilho: evento ``s3:ObjectCreated:*`` do bucket de originais, com prefixo
-``usuarios/``. A saída vai para outro bucket (``central-arquivos-processados``),
-que não possui gatilho, evitando invocação recursiva.
-
-Regra de processamento: largura máxima de 300 px, proporção preservada,
-saída em JPEG. Imagens menores que 300 px não são ampliadas.
-"""
-
-from __future__ import annotations
-
+import io
 import json
-import logging
 import os
 import posixpath
-from io import BytesIO
 from urllib.parse import unquote_plus
 
 import boto3
-from botocore.config import Config
-from PIL import Image, ImageOps
+from botocore.exceptions import ClientError
+from PIL import Image, UnidentifiedImageError
 
-logger = logging.getLogger()
-logger.setLevel(logging.INFO)
-
-AWS_ENDPOINT_URL = os.environ.get("AWS_ENDPOINT_URL", "http://localstack:4566")
-AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
-AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "test")
-AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "test")
-BUCKET_ORIGINAIS = os.environ.get("S3_BUCKET_ORIGINAIS", "central-arquivos-originais")
-BUCKET_PROCESSADOS = os.environ.get("S3_BUCKET_PROCESSADOS", "central-arquivos-processados")
-LARGURA_MAXIMA = int(os.environ.get("LARGURA_MAXIMA_MINIATURA", "300"))
-
-S3 = boto3.client(
-    "s3",
-    endpoint_url=AWS_ENDPOINT_URL,
-    region_name=AWS_REGION,
-    aws_access_key_id=AWS_ACCESS_KEY_ID,
-    aws_secret_access_key=AWS_SECRET_ACCESS_KEY,
-    config=Config(
-        signature_version="s3v4",
-        s3={"addressing_style": "path"},
-        retries={"max_attempts": 3, "mode": "standard"},
-    ),
-)
+# SNS/SQS: o evento não chega mais direto da S3. Ele percorre
+# S3 -> SNS -> SQS e chega aqui com o corpo da mensagem da fila em
+# registro["body"]. Os três blocos abaixo remontam o evento S3 original.
 
 
-def chave_miniatura(chave: str) -> str:
-    """Mesma regra usada pelo Django: ``<base>_thumb.jpg``."""
-    base, _extensao = posixpath.splitext(chave)
-    return f"{base}_thumb.jpg"
+def _json(texto):
+    """Converte uma string em JSON, devolvendo None quando ela é inválida."""
+    try:
+        return json.loads(texto)
+    except (TypeError, ValueError):
+        print("Mensagem descartada: conteúdo não é JSON válido")
+        return None
 
 
-def _converter_para_rgb(imagem: Image.Image) -> Image.Image:
-    if imagem.mode in ("RGBA", "LA") or (
-        imagem.mode == "P" and "transparency" in imagem.info
-    ):
-        fundo = Image.new("RGB", imagem.size, (255, 255, 255))
-        com_alfa = imagem.convert("RGBA")
-        fundo.paste(com_alfa, mask=com_alfa.getchannel("A"))
-        return fundo
-    return imagem.convert("RGB")
+def _registros_de(carga):
+    """Devolve os registros S3 de uma carga que pode ser o evento ou um envelope.
+
+    Com o pipeline S3 -> SNS -> SQS -> Lambda, o corpo da mensagem na fila é o
+    envelope do SNS e o evento S3 fica no campo ``Message`` desse envelope.
+    """
+    if not isinstance(carga, dict):
+        return []
+    if "Message" in carga:
+        carga = _json(carga["Message"]) if isinstance(carga["Message"], str) else None
+    if not isinstance(carga, dict):
+        return []
+    return carga.get("Records", [])
 
 
-def gerar_miniatura(dados: bytes) -> tuple[bytes, tuple[int, int], tuple[int, int]]:
-    """Recebe o binário original e devolve ``(jpeg, dimensões_originais, dimensões_finais)``."""
-    with Image.open(BytesIO(dados)) as imagem_original:
-        imagem_original.load()
-        dimensoes_originais = imagem_original.size
+def registros_s3(event):
+    """Extrai os registros S3 de todos os formatos que a Lambda aceita.
 
-        # Corrige a orientação de fotos com metadados EXIF antes de redimensionar.
-        imagem = ImageOps.exif_transpose(imagem_original)
-        imagem = _converter_para_rgb(imagem)
+    Formatos suportados:
 
-        if imagem.width > LARGURA_MAXIMA:
-            nova_altura = max(1, round(imagem.height * LARGURA_MAXIMA / imagem.width))
-            imagem = imagem.resize(
-                (LARGURA_MAXIMA, nova_altura),
-                Image.Resampling.LANCZOS,
-            )
+    * fila com envelope SNS (padrão):
+      ``{"Records": [{"body": "<envelope SNS com o evento S3>"}]}``
+    * fila com entrega crua (``RawMessageDelivery=true``):
+      ``{"Records": [{"body": "<evento S3>"}]}``
+    * inscrição direta no SNS:
+      ``{"Records": [{"Sns": {"Message": "<evento S3>"}}]}``
+    * invocação direta da S3 (ou teste manual com ``awslocal lambda invoke``):
+      ``{"Records": [{"s3": {...}}]}``
+    """
+    # SNS/SQS: percorre as mensagens do lote entregue pela fila e devolve só
+    # os registros S3, seja qual for o formato em que chegaram.
+    registros = []
+    for registro in event.get("Records", []):
+        if "s3" in registro:
+            registros.append(registro)
+        elif "body" in registro:
+            registros.extend(_registros_de(_json(registro["body"])))
+        elif "Sns" in registro:
+            registros.extend(_registros_de(_json(registro["Sns"].get("Message"))))
+        else:
+            print(f"Registro em formato desconhecido ignorado: {sorted(registro)}")
+    return registros
 
-        dimensoes_finais = imagem.size
-        buffer = BytesIO()
-        imagem.save(
-            buffer,
-            format="JPEG",
-            quality=85,
-            optimize=True,
-            progressive=True,
-        )
-        return buffer.getvalue(), dimensoes_originais, dimensoes_finais
+
+def _objeto_removido(erro):
+    codigo = str(erro.response.get("Error", {}).get("Code", ""))
+    return codigo in ("NoSuchKey", "NotFound", "404")
 
 
 def handler(event, context):
-    """Processa cada registro S3 recebido automaticamente pelo LocalStack."""
-    logger.info("Evento recebido: %s", json.dumps(event, ensure_ascii=True))
-    resultados = []
+    endpoint = os.getenv("AWS_ENDPOINT_URL", "http://localstack:4566")
+    region = os.getenv("AWS_REGION", "us-east-1")
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        region_name=region,
+        aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID", "test"),
+        aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY", "test"),
+    )
+    origem = os.getenv("S3_BUCKET_ORIGINAIS", "central-arquivos-originais")
+    destino = os.getenv("S3_BUCKET_PROCESSADOS", "central-arquivos-processados")
 
-    for registro in event.get("Records", []):
-        chave = ""
+    processados = []
+    # SNS/SQS: um item por mensagem da fila; se alguma falhar, o erro abaixo
+    # derruba a invocação inteira e a fila reentrega o lote.
+    for registro in registros_s3(event):
+        bucket = registro["s3"]["bucket"]["name"]
+        chave = unquote_plus(registro["s3"]["object"]["key"])
         try:
-            bucket = registro["s3"]["bucket"]["name"]
-            chave = unquote_plus(registro["s3"]["object"]["key"])
-
-            if bucket != BUCKET_ORIGINAIS:
-                logger.info("Ignorando bucket não monitorado: %s", bucket)
+            objeto = s3.get_object(Bucket=bucket, Key=chave)
+        except ClientError as erro:
+            # Arquivo excluído entre o upload e o consumo da mensagem: não há
+            # o que processar, então seguimos sem reentregar a mensagem.
+            if _objeto_removido(erro):
+                print(f"Objeto removido antes do processamento: s3://{bucket}/{chave}")
+                processados.append({"chave": chave, "status": "ignorado"})
                 continue
-            if not chave.startswith("usuarios/"):
-                logger.info("Ignorando objeto fora do prefixo usuarios/: %s", chave)
-                continue
+            # Falha real (S3 indisponível, erro de permissão etc.): o erro é
+            # propagado para a fila reentregar a mensagem e, se persistir,
+            # enviá-la para a dead letter queue.
+            # SNS/SQS: é esse raise que ativa o retry (VisibilityTimeout) e,
+            # após 3 tentativas, o encaminhamento para fila-processamento-dlq.
+            raise
+        try:
+            imagem = Image.open(io.BytesIO(objeto["Body"].read())).convert("RGB")
+        except UnidentifiedImageError:
+            print(f"Arquivo não-imagem ignorado: s3://{bucket}/{chave}")
+            processados.append({"chave": chave, "status": "ignorado"})
+            continue
+        imagem.thumbnail((300, 300))
+        saida = io.BytesIO()
+        imagem.save(saida, format="JPEG", quality=85)
+        saida.seek(0)
+        nome = posixpath.splitext(chave)[0] + "_miniatura.jpg"
+        s3.upload_fileobj(saida, destino, nome, ExtraArgs={"ContentType": "image/jpeg"})
+        processados.append({"chave": nome, "status": "processado"})
 
-            resposta = S3.get_object(Bucket=bucket, Key=chave)
-            dados = resposta["Body"].read()
-
-            miniatura, dimensoes_originais, dimensoes_finais = gerar_miniatura(dados)
-            destino = chave_miniatura(chave)
-
-            S3.put_object(
-                Bucket=BUCKET_PROCESSADOS,
-                Key=destino,
-                Body=miniatura,
-                ContentType="image/jpeg",
-                CacheControl="private, max-age=0",
-                Metadata={"chave-original": chave},
-            )
-
-            logger.info(
-                "Miniatura gerada: %s -> %s (%sx%s -> %sx%s, %s bytes)",
-                chave,
-                destino,
-                dimensoes_originais[0],
-                dimensoes_originais[1],
-                dimensoes_finais[0],
-                dimensoes_finais[1],
-                len(miniatura),
-            )
-            resultados.append(
-                {
-                    "original": chave,
-                    "miniatura": destino,
-                    "dimensoes_originais": dimensoes_originais,
-                    "dimensoes_miniatura": dimensoes_finais,
-                }
-            )
-        except Exception as erro:
-            # Uma imagem inválida não deve impedir o processamento das demais.
-            logger.exception("Falha ao processar registro S3")
-            resultados.append({"erro": str(erro), "chave": chave})
-
-    return {"processados": resultados}
+    return {"bucket_origem": origem, "processados": processados}

@@ -1,0 +1,36 @@
+[
+  {
+    "senha_hash": {
+      "S": "pbkdf2_sha256$1000000$U9CXQsqOAsyNULKUylbvRq$1ky+sK61U8wdx4kxQLw+IR06D38rFmPCgBTDxL0348E="
+    },
+    "nome": {
+      "S": "Taylanne"
+    },
+    "tipo": {
+      "S": "usuario"
+    },
+    "data_cadastro": {
+      "S": "2026-11-19T13:01:01.074973+00:00"
+    },
+    "user_id": {
+      "S": "275bbc70-5d7d-4528-950c-6e98f44d23a9"
+    },
+    "email": {
+      "S": "email@gmail.com"
+    }
+  },
+  {
+    "tipo": {
+      "S": "reserva_email"
+    },
+    "criado_em": {
+      "S": "2026-11-19T13:01:01.074973+00:00"
+    },
+    "email_normalizado": {
+      "S": "email@gmail.com"
+    },
+    "user_id": {
+      "S": "email#email@gmail.com"
+    }
+  }
+]

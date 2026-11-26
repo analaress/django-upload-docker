@@ -1,0 +1,9 @@
+{
+  "versao": 1,
+  "gerado_em": "2026-11-20T17:38:38.632950+00:00",
+  "buckets": [
+    "central-arquivos-originais",
+    "central-arquivos-processados"
+  ],
+  "tabela": "usuarios"
+}

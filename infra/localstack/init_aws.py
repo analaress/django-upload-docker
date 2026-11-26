@@ -1,365 +1,320 @@
-#!/usr/bin/env python3
-"""Provisiona S3, DynamoDB e Lambda no LocalStack de forma idempotente.
+"""Provisiona os recursos simulados da AWS no LocalStack.
 
-Executado uma vez pelo serviço ``provisionador`` do Docker Compose. Pode ser
-reexecutado sem falhar: verifica a existência de cada recurso antes de criar,
-atualiza o código da Lambda e reaplica a notificação do bucket.
+Fluxo de processamento de imagens (Atividade 3):
 
-Ordem:
-1. aguardar S3, DynamoDB e Lambda ficarem disponíveis;
-2. criar os buckets de originais e processados;
-3. criar a tabela ``usuarios`` e o índice ``email-index``;
-4. criar/atualizar a função Lambda;
-5. permitir que o S3 invoque a Lambda;
-6. configurar o evento ``ObjectCreated`` no bucket de originais;
-7. garantir que o bucket de processados não tenha gatilho.
+    upload no bucket de originais
+      -> S3 publica ObjectCreated no tópico SNS
+        -> SNS envia para a fila SQS de processamento
+          -> event source mapping aciona a Lambda
+            -> miniatura gravada no bucket processados
+
+O S3 não chama a Lambda diretamente: a fila absorve picos, reentrega mensagens
+que falharam e, depois de MAXIMO_TENTATIVAS tentativas, desvia para a DLQ.
+
+Como o LocalStack Community não persiste recursos entre restarts, tudo é
+recriado de forma idempotente a cada execução do provisionador.
 """
-
-from __future__ import annotations
 
 import json
 import os
-import sys
 import time
-import urllib.error
 import urllib.request
-from pathlib import Path
 
 import boto3
-from botocore.config import Config
 from botocore.exceptions import ClientError
 
 ENDPOINT = os.getenv("AWS_ENDPOINT_URL", "http://localstack:4566")
 REGION = os.getenv("AWS_REGION", "us-east-1")
-ACCESS_KEY = os.getenv("AWS_ACCESS_KEY_ID", "test")
-SECRET_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "test")
+ACCESS = os.getenv("AWS_ACCESS_KEY_ID", "test")
+SECRET = os.getenv("AWS_SECRET_ACCESS_KEY", "test")
+ORIGINAIS = os.getenv("S3_BUCKET_ORIGINAIS", "central-arquivos-originais")
+PROCESSADOS = os.getenv("S3_BUCKET_PROCESSADOS", "central-arquivos-processados")
+FUNCAO = os.getenv("LAMBDA_FUNCAO", "processar-imagem")
 
-BUCKET_ORIGINAIS = os.getenv("S3_BUCKET_ORIGINAIS", "central-arquivos-originais")
-BUCKET_PROCESSADOS = os.getenv("S3_BUCKET_PROCESSADOS", "central-arquivos-processados")
-TABELA_USUARIOS = os.getenv("DYNAMODB_TABLE_USUARIOS", "usuarios")
-INDICE_EMAIL = os.getenv("DYNAMODB_INDICE_EMAIL", "email-index")
-FUNCAO_LAMBDA = os.getenv("LAMBDA_FUNCAO", "processar-imagem")
-LARGURA_MINIATURA = os.getenv("LARGURA_MAXIMA_MINIATURA", "300")
-CAMINHO_ZIP = os.getenv("LAMBDA_ZIP", "/lambda.zip")
-BACKUP_DIR = Path(os.getenv("BACKUP_LOCALSTACK_DIR", "/backup"))
-ROLE_LAMBDA = "arn:aws:iam::000000000000:role/lambda-role"
-STATEMENT_ID = "s3-invoke-originais"
+# SNS/SQS: nomes do tópico e das filas do pipeline de mensageria.
+# Chegam por variável de ambiente (docker-compose.yml / .env.example).
+TOPICO = os.getenv("SNS_TOPICO_IMAGENS", "imagens-enviadas")
+FILA = os.getenv("SQS_FILA_PROCESSAMENTO", "fila-processamento")
+FILA_DLQ = os.getenv("SQS_FILA_DLQ", "fila-processamento-dlq")
 
-
-def log(mensagem: str) -> None:
-    print(f"[provisionador] {mensagem}", flush=True)
-
-
-def configuracao() -> Config:
-    return Config(
-        signature_version="s3v4",
-        s3={"addressing_style": "path"},
-        retries={"max_attempts": 5, "mode": "standard"},
-        connect_timeout=5,
-        read_timeout=60,
-    )
+# SNS/SQS: parâmetros de entrega da fila principal.
+# VisibilityTimeout 120s porque a Lambda tem timeout de 60s, e
+# maxReceiveCount 3 significa que 3 falhas seguidas levam a mensagem
+# para a dead letter queue em vez de reentregar para sempre.
+VISIBILIDADE_SEGUNDOS = "120"
+MAXIMO_TENTATIVAS = "3"
 
 
 def clientes():
-    parametros = {
-        "endpoint_url": ENDPOINT,
-        "region_name": REGION,
-        "aws_access_key_id": ACCESS_KEY,
-        "aws_secret_access_key": SECRET_KEY,
-        "config": configuracao(),
-    }
+    args = dict(
+        endpoint_url=ENDPOINT,
+        region_name=REGION,
+        aws_access_key_id=ACCESS,
+        aws_secret_access_key=SECRET,
+    )
+    # SNS/SQS: o sns publica o evento ObjectCreated vindo da S3 e o sqs
+    # guarda as mensagens que serão entregues à Lambda.
     return (
-        boto3.client("s3", **parametros),
-        boto3.client("dynamodb", **parametros),
-        boto3.client("lambda", **parametros),
+        boto3.client("s3", **args),
+        boto3.client("lambda", **args),
+        boto3.client("sns", **args),
+        boto3.client("sqs", **args),
     )
 
 
-def aguardar_localstack(tentativas: int = 60) -> None:
-    url = f"{ENDPOINT.rstrip('/')}/_localstack/health"
-    ultimo_erro = None
-    for tentativa in range(1, tentativas + 1):
+def esperar_localstack():
+    for _ in range(60):
         try:
-            with urllib.request.urlopen(url, timeout=5) as resposta:
-                dados = json.load(resposta)
-            servicos = dados.get("services", {})
-            estados = {nome: servicos.get(nome) for nome in ("s3", "dynamodb", "lambda")}
-            prontos = all(
-                estado in ("available", "running") for estado in estados.values()
-            )
-            if prontos:
-                log(f"LocalStack pronto: {estados}")
+            with urllib.request.urlopen(f"{ENDPOINT}/_localstack/health", timeout=3):
                 return
-            ultimo_erro = f"serviços ainda não prontos: {estados}"
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            ultimo_erro = exc
-        log(f"aguardando LocalStack ({tentativa}/{tentativas})...")
-        time.sleep(2)
-    raise RuntimeError(f"LocalStack não ficou pronto: {ultimo_erro}")
+        except Exception:
+            time.sleep(2)
+    raise RuntimeError("LocalStack não ficou disponível")
 
 
-def garantir_bucket(s3, nome: str) -> None:
+def garantir_bucket(s3, nome):
     try:
         s3.head_bucket(Bucket=nome)
-        log(f"bucket já existe: {nome}")
-        return
-    except ClientError as exc:
-        codigo = exc.response.get("Error", {}).get("Code", "")
-        if codigo not in {"404", "NoSuchBucket", "NotFound"}:
-            raise
-    s3.create_bucket(Bucket=nome)
-    log(f"bucket criado: {nome}")
+    except ClientError:
+        s3.create_bucket(Bucket=nome)
 
 
-def aguardar_indice_ativo(dynamodb, tentativas: int = 60) -> None:
-    """O ``table_exists`` não garante que o GSI já esteja ACTIVE."""
-    for _ in range(tentativas):
-        descricao = dynamodb.describe_table(TableName=TABELA_USUARIOS)["Table"]
-        indices = {
-            indice["IndexName"]: indice.get("IndexStatus")
-            for indice in descricao.get("GlobalSecondaryIndexes", [])
-        }
-        if indices.get(INDICE_EMAIL) == "ACTIVE":
-            log(f"índice ativo: {INDICE_EMAIL}")
-            return
-        time.sleep(2)
-    raise RuntimeError(f"O índice {INDICE_EMAIL} não ficou ACTIVE no tempo esperado")
-
-
-def garantir_tabela(dynamodb) -> None:
+def garantir_lambda(lambda_client):
+    with open("/provisionador/lambda.zip", "rb") as pacote:
+        codigo = pacote.read()
+    args = dict(
+        FunctionName=FUNCAO,
+        Runtime="python3.12",
+        Role="arn:aws:iam::000000000000:role/lambda-role",
+        Handler="processar_imagem.handler",
+        Timeout=60,
+        MemorySize=512,
+        Environment={"Variables": {
+            "AWS_ENDPOINT_URL": ENDPOINT,
+            "AWS_REGION": REGION,
+            "AWS_ACCESS_KEY_ID": ACCESS,
+            "AWS_SECRET_ACCESS_KEY": SECRET,
+            "S3_BUCKET_ORIGINAIS": ORIGINAIS,
+            "S3_BUCKET_PROCESSADOS": PROCESSADOS,
+        }},
+    )
     try:
-        descricao = dynamodb.describe_table(TableName=TABELA_USUARIOS)["Table"]
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
+        lambda_client.get_function(FunctionName=FUNCAO)
+        aguardar_lambda(lambda_client)
+        lambda_client.update_function_code(FunctionName=FUNCAO, ZipFile=codigo)
+        aguardar_lambda(lambda_client)
+        lambda_client.update_function_configuration(**args)
+    except ClientError as erro:
+        if erro.response["Error"]["Code"] != "ResourceNotFoundException":
             raise
-        dynamodb.create_table(
-            TableName=TABELA_USUARIOS,
-            KeySchema=[{"AttributeName": "user_id", "KeyType": "HASH"}],
-            AttributeDefinitions=[
-                {"AttributeName": "user_id", "AttributeType": "S"},
-                {"AttributeName": "email", "AttributeType": "S"},
-            ],
-            GlobalSecondaryIndexes=[
-                {
-                    "IndexName": INDICE_EMAIL,
-                    "KeySchema": [{"AttributeName": "email", "KeyType": "HASH"}],
-                    "Projection": {"ProjectionType": "ALL"},
-                }
-            ],
-            BillingMode="PAY_PER_REQUEST",
-        )
-        log(f"tabela criada: {TABELA_USUARIOS} (índice {INDICE_EMAIL})")
-        dynamodb.get_waiter("table_exists").wait(
-            TableName=TABELA_USUARIOS,
-            WaiterConfig={"Delay": 2, "MaxAttempts": 60},
-        )
-        aguardar_indice_ativo(dynamodb)
-        return
-
-    indices = {
-        indice["IndexName"] for indice in descricao.get("GlobalSecondaryIndexes", [])
-    }
-    if INDICE_EMAIL in indices:
-        log(f"tabela já existe: {TABELA_USUARIOS}")
-        aguardar_indice_ativo(dynamodb)
-        return
-
-    log(f"adicionando índice {INDICE_EMAIL} à tabela existente")
-    dynamodb.update_table(
-        TableName=TABELA_USUARIOS,
-        AttributeDefinitions=[{"AttributeName": "email", "AttributeType": "S"}],
-        GlobalSecondaryIndexUpdates=[
-            {
-                "Create": {
-                    "IndexName": INDICE_EMAIL,
-                    "KeySchema": [{"AttributeName": "email", "KeyType": "HASH"}],
-                    "Projection": {"ProjectionType": "ALL"},
-                }
-            }
-        ],
-    )
-    dynamodb.get_waiter("table_exists").wait(
-        TableName=TABELA_USUARIOS,
-        WaiterConfig={"Delay": 2, "MaxAttempts": 60},
-    )
-    aguardar_indice_ativo(dynamodb)
-    log("índice criado")
+        lambda_client.create_function(Code={"ZipFile": codigo}, **args)
+    return aguardar_lambda(lambda_client)["FunctionArn"]
 
 
-def restaurar_backup(s3, dynamodb) -> None:
-    """Restaura um backup local somente quando os recursos estão vazios.
+def aguardar_lambda(lambda_client):
+    for _ in range(60):
+        configuracao = lambda_client.get_function(FunctionName=FUNCAO)["Configuration"]
+        if configuracao.get("State", "Active") == "Active" and configuracao.get(
+            "LastUpdateStatus", "Successful"
+        ) == "Successful":
+            return configuracao
+        time.sleep(2)
+    raise RuntimeError("Lambda não ficou ativa no tempo esperado")
 
-    O backup é opcional: se o diretório não existir ou não tiver
-    ``manifest.json``, o provisionamento segue normalmente. A restauração é
-    feita apenas uma vez, no primeiro start após a troca de volume; nos starts
-    seguintes o S3/DynamoDB já terão dados e o backup será ignorado.
+
+def garantir_fila(sqs, nome, atributos=None):
+    """Cria a fila se não existir e sempre reaplica os atributos informados.
+
+    Reaplicar os atributos deixa a atualização de configuração (por exemplo,
+    a RedrivePolicy) valer também quando a fila já foi criada em uma execução
+    anterior.
     """
-    if not BACKUP_DIR.is_dir() or not (BACKUP_DIR / "manifest.json").is_file():
-        return
-
+    # SNS/SQS: get_queue_url/create_queue idempotentes da fila (SQS).
     try:
-        from backup_localstack import importar
-    except ImportError:
-        log("utilitário de backup não encontrado; seguindo sem restauração")
-        return
-
-    log(f"backup encontrado em {BACKUP_DIR}; restaurando somente o que estiver vazio")
-    try:
-        importar(BACKUP_DIR, somente_se_vazio=True)
-    except Exception as erro:  # pragma: no cover - falha visível nos logs
-        log(f"aviso: não foi possível restaurar o backup: {erro}")
+        url = sqs.get_queue_url(QueueName=nome)["QueueUrl"]
+    except ClientError:
+        url = sqs.create_queue(QueueName=nome)["QueueUrl"]
+    if atributos:
+        sqs.set_queue_attributes(QueueUrl=url, Attributes=atributos)
+    return url
 
 
-def ler_zip_lambda() -> bytes:
-    with open(CAMINHO_ZIP, "rb") as arquivo:
-        conteudo = arquivo.read()
-    if not conteudo:
-        raise RuntimeError(f"Pacote Lambda vazio: {CAMINHO_ZIP}")
-    log(f"pacote Lambda: {len(conteudo)} bytes")
-    return conteudo
+def arn_da_fila(sqs, url):
+    # SNS/SQS: o ARN é exigido pela RedrivePolicy, pela política da fila e
+    # pelo Endpoint do subscribe.
+    return sqs.get_queue_attributes(
+        QueueUrl=url, AttributeNames=["QueueArn"]
+    )["Attributes"]["QueueArn"]
 
 
-def variaveis_lambda() -> dict[str, str]:
-    return {
-        "S3_BUCKET_ORIGINAIS": BUCKET_ORIGINAIS,
-        "S3_BUCKET_PROCESSADOS": BUCKET_PROCESSADOS,
-        "LARGURA_MAXIMA_MINIATURA": LARGURA_MINIATURA,
-        "AWS_ENDPOINT_URL": "http://localstack:4566",
-        "AWS_REGION": REGION,
-        "AWS_DEFAULT_REGION": REGION,
-        "AWS_ACCESS_KEY_ID": ACCESS_KEY,
-        "AWS_SECRET_ACCESS_KEY": SECRET_KEY,
-    }
+def garantir_filas(sqs):
+    """Cria a DLQ e a fila principal ligada a ela.
+
+    A DLQ precisa existir antes, pois o RedrivePolicy da fila principal aponta
+    para o ARN dela.
+    """
+    # SNS/SQS: a dead letter queue recebe as mensagens que falharam 3 vezes.
+    url_dlq = garantir_fila(sqs, FILA_DLQ)
+    arn_dlq = arn_da_fila(sqs, url_dlq)
+    # SNS/SQS: fila principal com RedrivePolicy (DLQ + maxReceiveCount) e
+    # VisibilityTimeout; é ela que recebe as notificações do tópico.
+    url_fila = garantir_fila(
+        sqs,
+        FILA,
+        atributos={
+            "RedrivePolicy": json.dumps(
+                {"deadLetterTargetArn": arn_dlq, "maxReceiveCount": MAXIMO_TENTATIVAS}
+            ),
+            "VisibilityTimeout": VISIBILIDADE_SEGUNDOS,
+        },
+    )
+    return url_fila, arn_da_fila(sqs, url_fila)
 
 
-def aguardar_lambda_ativa(lambda_client) -> dict:
-    for _ in range(90):
-        configuracao_funcao = lambda_client.get_function(
-            FunctionName=FUNCAO_LAMBDA
-        )["Configuration"]
-        estado = configuracao_funcao.get("State", "Active")
-        ultima_atualizacao = configuracao_funcao.get("LastUpdateStatus", "Successful")
-        if estado == "Active" and ultima_atualizacao in (None, "Successful"):
-            return configuracao_funcao
-        time.sleep(2)
-    raise RuntimeError("A função Lambda não ficou ativa no tempo esperado")
+def garantir_topico(sns):
+    """Cria o tópico e libera o bucket original para publicar nele.
 
-
-def garantir_lambda(lambda_client) -> dict:
-    codigo = ler_zip_lambda()
-    try:
-        lambda_client.get_function(FunctionName=FUNCAO_LAMBDA)
-        existe = True
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
-            raise
-        existe = False
-
-    if not existe:
-        lambda_client.create_function(
-            FunctionName=FUNCAO_LAMBDA,
-            Runtime="python3.12",
-            Role=ROLE_LAMBDA,
-            Handler="processar_imagem.handler",
-            Code={"ZipFile": codigo},
-            Timeout=60,
-            MemorySize=512,
-            Environment={"Variables": variaveis_lambda()},
-            Tags={"projeto": "central-de-arquivos"},
-        )
-        log(f"função Lambda criada: {FUNCAO_LAMBDA}")
-    else:
-        # Evita atualizar uma função que ainda está em Pending/Creating.
-        aguardar_lambda_ativa(lambda_client)
-        lambda_client.update_function_code(FunctionName=FUNCAO_LAMBDA, ZipFile=codigo)
-        lambda_client.update_function_configuration(
-            FunctionName=FUNCAO_LAMBDA,
-            Runtime="python3.12",
-            Role=ROLE_LAMBDA,
-            Handler="processar_imagem.handler",
-            Timeout=60,
-            MemorySize=512,
-            Environment={"Variables": variaveis_lambda()},
-        )
-        log(f"função Lambda atualizada: {FUNCAO_LAMBDA}")
-
-    return aguardar_lambda_ativa(lambda_client)
-
-
-def garantir_permissao_s3(lambda_client, arn_funcao: str) -> None:
-    try:
-        lambda_client.add_permission(
-            FunctionName=FUNCAO_LAMBDA,
-            StatementId=STATEMENT_ID,
-            Action="lambda:InvokeFunction",
-            Principal="s3.amazonaws.com",
-            SourceArn=f"arn:aws:s3:::{BUCKET_ORIGINAIS}",
-        )
-        log("permissão S3 -> Lambda criada")
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") == "ResourceConflictException":
-            log("permissão S3 -> Lambda já existe")
-            return
-        raise
-
-
-def configurar_eventos(s3, arn_funcao: str) -> None:
-    s3.put_bucket_notification_configuration(
-        Bucket=BUCKET_ORIGINAIS,
-        NotificationConfiguration={
-            "LambdaFunctionConfigurations": [
+    Na AWS real a S3 só consegue publicar no tópico se a política dele
+    permitir o principal ``s3.amazonaws.com``.
+    """
+    # SNS/SQS: create_topic é idempotente; reexecutar devolve o mesmo ARN.
+    arn = sns.create_topic(Name=TOPICO)["TopicArn"]
+    # SNS/SQS: política de tópico liberando a S3 a publicar (sns:Publish).
+    politica = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
                 {
-                    "Id": "processar-imagem-criada",
-                    "LambdaFunctionArn": arn_funcao,
-                    "Events": ["s3:ObjectCreated:*"],
-                    "Filter": {
-                        "Key": {
-                            "FilterRules": [
-                                {"Name": "prefix", "Value": "usuarios/"},
-                            ]
-                        }
-                    },
+                    "Effect": "Allow",
+                    "Principal": {"Service": "s3.amazonaws.com"},
+                    "Action": "sns:Publish",
+                    "Resource": arn,
+                    "Condition": {"ArnEquals": {"aws:SourceArn": f"arn:aws:s3:::{ORIGINAIS}"}},
                 }
+            ],
+        }
+    )
+    sns.set_topic_attributes(TopicArn=arn, AttributeName="Policy", AttributeValue=politica)
+    return arn
+
+
+def conectar_topico_a_fila(sns, sqs, topico_arn, url_fila, arn_fila):
+    """Inscreve a fila no tópico e libera o SNS para escrever nela.
+
+    RawMessageDelivery fica em ``false`` (padrão): o corpo da mensagem na fila
+    é o envelope do SNS, que guarda o evento S3 no campo ``Message``. O código
+    da Lambda lê as duas versões.
+    """
+    # SNS/SQS: política da fila liberando o tópico a enviar mensagens
+    # (sqs:SendMessage) -- sem ela a AWS real recusaria a entrega.
+    politica = json.dumps(
+        {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Principal": {"Service": "sns.amazonaws.com"},
+                    "Action": "sqs:SendMessage",
+                    "Resource": arn_fila,
+                    "Condition": {"ArnEquals": {"aws:SourceArn": topico_arn}},
+                }
+            ],
+        }
+    )
+    sqs.set_queue_attributes(QueueUrl=url_fila, Attributes={"Policy": politica})
+    # SNS/SQS: subscribe liga o tópico à fila; é a etapa que faz o SNS
+    # repassar cada ObjectCreated para dentro da fila.
+    resultado = sns.subscribe(
+        TopicArn=topico_arn,
+        Protocol="sqs",
+        Endpoint=arn_fila,
+        Attributes={"RawMessageDelivery": "false"},
+    )
+    return resultado["SubscriptionArn"]
+
+
+def ligar_fila_a_lambda(lambda_client, arn_fila):
+    """Cria (ou reutiliza) o event source mapping fila -> Lambda."""
+    # SNS/SQS: o event source mapping é quem faz o Lambda ser acionado pelas
+    # mensagens da fila (em vez de a S3 chamar a função diretamente).
+    mapeamentos = lambda_client.list_event_source_mappings(
+        EventSourceArn=arn_fila, FunctionName=FUNCAO
+    ).get("EventSourceMappings", [])
+    if mapeamentos:
+        uuid = mapeamentos[0]["UUID"]
+    else:
+        uuid = lambda_client.create_event_source_mapping(
+            EventSourceArn=arn_fila,
+            FunctionName=FUNCAO,
+            Enabled=True,
+        )["UUID"]
+    return aguardar_mapeamento(lambda_client, uuid)
+
+
+def aguardar_mapeamento(lambda_client, uuid):
+    for _ in range(60):
+        mapeamento = lambda_client.get_event_source_mapping(UUID=uuid)
+        estado = mapeamento.get("State", "")
+        if estado == "Enabled":
+            return mapeamento
+        if estado in ("Disabled", "Deleting"):
+            raise RuntimeError(f"Event source mapping em estado inesperado: {estado}")
+        time.sleep(2)
+    raise RuntimeError("Mapeamento fila -> Lambda não ficou ativo no tempo esperado")
+
+
+def configurar_gatilho(s3, topico_arn):
+    """Assina o bucket original no tópico SNS para eventos ObjectCreated.
+
+    A configuração é substituída por inteiro, o que também remove o gatilho
+    direto para a Lambda usado antes do pipeline de mensageria.
+    """
+    # SNS/SQS: daqui pra frente a S3 fala com o SNS (TopicConfigurations),
+    # não mais com a Lambda (LambdaFunctionConfigurations foi removido).
+    s3.put_bucket_notification_configuration(
+        Bucket=ORIGINAIS,
+        NotificationConfiguration={
+            "TopicConfigurations": [
+                {"TopicArn": topico_arn, "Events": ["s3:ObjectCreated:*"]}
             ]
         },
     )
-    log(f"evento ObjectCreated configurado no bucket {BUCKET_ORIGINAIS}")
 
-    # Reforça que o bucket de saída não dispara a Lambda (sem recursão).
-    s3.put_bucket_notification_configuration(
-        Bucket=BUCKET_PROCESSADOS,
-        NotificationConfiguration={},
+
+def main():
+    esperar_localstack()
+    s3, lambda_client, sns, sqs = clientes()
+
+    garantir_bucket(s3, ORIGINAIS)
+    garantir_bucket(s3, PROCESSADOS)
+    arn_funcao = garantir_lambda(lambda_client)
+    # SNS/SQS: ordem importa -- fila primeiro (a DLQ precisa existir), depois
+    # tópico, inscrição da fila no tópico e só então o event source mapping.
+    # A notificação do S3 é gravada por último, para o bucket nunca apontar
+    # para um caminho incompleto.
+    url_fila, arn_fila = garantir_filas(sqs)
+    topico_arn = garantir_topico(sns)
+    subscription_arn = conectar_topico_a_fila(sns, sqs, topico_arn, url_fila, arn_fila)
+    mapeamento = ligar_fila_a_lambda(lambda_client, arn_fila)
+    configurar_gatilho(s3, topico_arn)
+
+    # SNS/SQS: resumo impresso no log do provisionador (docker compose logs
+    # provisionador) -- é por ele que se confirma tópico, filas e mapeamento.
+    print(
+        json.dumps(
+            {
+                "buckets": [ORIGINAIS, PROCESSADOS],
+                "lambda": arn_funcao,
+                "topico": topico_arn,
+                "inscricao": subscription_arn,
+                "fila": arn_fila,
+                "dlq": f"arn:aws:sqs:{REGION}:000000000000:{FILA_DLQ}",
+                "event_source_mapping": mapeamento["UUID"],
+            },
+            indent=2,
+        )
     )
-    log(f"bucket de processados sem gatilho: {BUCKET_PROCESSADOS}")
-
-
-def main() -> int:
-    log(f"endpoint: {ENDPOINT} | região: {REGION}")
-    aguardar_localstack()
-    s3, dynamodb, lambda_client = clientes()
-
-    garantir_bucket(s3, BUCKET_ORIGINAIS)
-    garantir_bucket(s3, BUCKET_PROCESSADOS)
-    garantir_tabela(dynamodb)
-    restaurar_backup(s3, dynamodb)
-
-    configuracao_funcao = garantir_lambda(lambda_client)
-    arn_funcao = configuracao_funcao["FunctionArn"]
-
-    garantir_permissao_s3(lambda_client, arn_funcao)
-    configurar_eventos(s3, arn_funcao)
-
-    log("provisionamento concluído com sucesso")
-    log(f"  bucket originais:  {BUCKET_ORIGINAIS}")
-    log(f"  bucket processados:{BUCKET_PROCESSADOS}")
-    log(f"  tabela DynamoDB:   {TABELA_USUARIOS} (índice {INDICE_EMAIL})")
-    log(f"  função Lambda:     {FUNCAO_LAMBDA} ({arn_funcao})")
-    return 0
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except Exception as erro:  # pragma: no cover - falha visível nos logs
-        log(f"ERRO: {erro}")
-        raise
+    main()

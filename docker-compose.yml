@@ -16,64 +16,55 @@ services:
       timeout: 5s
       retries: 10
     networks: [rede_aplicacao]
-
   localstack:
-    # A edição Community do LocalStack não persiste recursos nativamente
-    # (PERSISTENCE=1 é recurso Pro). Esta imagem é um drop-in da 3.8.1 com
-    # persistência comunitária para S3 e DynamoDB.
-    image: gresau/localstack-persist:3.8.1
+    image: localstack/localstack:3.8
     ports:
       - "127.0.0.1:${PORTA_LOCALSTACK:-4566}:4566"
     environment:
-      SERVICES: s3,dynamodb,lambda
+      # SNS/SQS: sqs e sns precisam estar ativos, senão o provisionador falha
+      # ao criar o tópico, as filas e o event source mapping.
+      SERVICES: s3,dynamodb,lambda,sqs,sns
       DEBUG: ${LOCALSTACK_DEBUG:-0}
-      PERSIST_DEFAULT: "0"
-      PERSIST_S3: "1"
-      PERSIST_DYNAMODB: "1"
-      PERSIST_FREQUENCY: "2"
-      LAMBDA_DOCKER_NETWORK: rede_aplicacao
-      LAMBDA_REMOVE_CONTAINERS: "1"
+      PERSISTENCE: "1"
       AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-1}
-      DOCKER_HOST: unix:///var/run/docker.sock
+      DYNAMODB_TABLE_USUARIOS: ${DYNAMODB_TABLE_USUARIOS:-usuarios}
+      LAMBDA_FUNCAO: ${LAMBDA_FUNCAO:-processar-imagem}
+      # SNS/SQS: nomes do tópico e das filas lidos por infra/localstack/init_aws.py.
+      SNS_TOPICO_IMAGENS: ${SNS_TOPICO_IMAGENS:-imagens-enviadas}
+      SQS_FILA_PROCESSAMENTO: ${SQS_FILA_PROCESSAMENTO:-fila-processamento}
+      SQS_FILA_DLQ: ${SQS_FILA_DLQ:-fila-processamento-dlq}
+      LAMBDA_DOCKER_NETWORK: rede_aplicacao
     volumes:
-      - localstack_persist_data:/persisted-data
+      - localstack_data:/var/lib/localstack
       - /var/run/docker.sock:/var/run/docker.sock
-    stop_grace_period: 30s
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:4566/_localstack/health >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4566/_localstack/health | grep -q 's3'"]
       interval: 5s
       timeout: 5s
-      retries: 30
-      start_period: 20s
+      retries: 20
+      start_period: 10s
     networks: [rede_aplicacao]
-
   provisionador:
     build:
       context: .
       dockerfile: infra/localstack/Dockerfile
     environment:
-      BACKUP_LOCALSTACK_DIR: /backup
       AWS_ENDPOINT_URL: http://localstack:4566
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
       S3_BUCKET_ORIGINAIS: ${S3_BUCKET_ORIGINAIS:-central-arquivos-originais}
       S3_BUCKET_PROCESSADOS: ${S3_BUCKET_PROCESSADOS:-central-arquivos-processados}
-      DYNAMODB_TABLE_USUARIOS: ${DYNAMODB_TABLE_USUARIOS:-usuarios}
-      DYNAMODB_INDICE_EMAIL: ${DYNAMODB_INDICE_EMAIL:-email-index}
       LAMBDA_FUNCAO: ${LAMBDA_FUNCAO:-processar-imagem}
-      LARGURA_MAXIMA_MINIATURA: ${LARGURA_MAXIMA_MINIATURA:-300}
-    volumes:
-      # Backup opcional dos dados antigos. O provisionador restaura apenas
-      # quando os buckets/tabela ainda estão vazios. O volume é gravável para
-      # permitir exportar um backup manual com backup_localstack.py.
-      - ./.localstack-backup:/backup
+      # SNS/SQS: mesmos nomes, para o provisionador provisionar igual ao LocalStack.
+      SNS_TOPICO_IMAGENS: ${SNS_TOPICO_IMAGENS:-imagens-enviadas}
+      SQS_FILA_PROCESSAMENTO: ${SQS_FILA_PROCESSAMENTO:-fila-processamento}
+      SQS_FILA_DLQ: ${SQS_FILA_DLQ:-fila-processamento-dlq}
     depends_on:
       localstack:
         condition: service_healthy
-    restart: "no"
     networks: [rede_aplicacao]
-
+    restart: "no"
   web:
     build: .
     cpus: "0.75"
@@ -94,35 +85,25 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
       S3_BUCKET_ORIGINAIS: ${S3_BUCKET_ORIGINAIS:-central-arquivos-originais}
       S3_BUCKET_PROCESSADOS: ${S3_BUCKET_PROCESSADOS:-central-arquivos-processados}
-      DYNAMODB_TABLE_USUARIOS: ${DYNAMODB_TABLE_USUARIOS:-usuarios}
-      DYNAMODB_INDICE_EMAIL: ${DYNAMODB_INDICE_EMAIL:-email-index}
-      LIMITE_TAMANHO_IMAGEM_MB: ${LIMITE_TAMANHO_IMAGEM_MB:-10}
-      LIMITE_ARQUIVOS_POR_ENVIO: ${LIMITE_ARQUIVOS_POR_ENVIO:-5}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    volumes: [static_data:/app/staticfiles]
+      LAMBDA_FUNCAO: ${LAMBDA_FUNCAO:-processar-imagem}
+    volumes: [static_data:/app/staticfiles, media_data:/app/media]
     depends_on:
-      db:
-        condition: service_healthy
-      provisionador:
-        condition: service_completed_successfully
+      db: {condition: service_healthy}
+      provisionador: {condition: service_completed_successfully}
     networks: [rede_aplicacao]
-
   nginx:
     image: nginx:1.27-alpine
     cpus: "0.25"
     mem_limit: 128m
     ports: ["${PORTA_NGINX:-8090}:80"]
-    volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - static_data:/var/www/static:ro
+    volumes: [./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro, static_data:/var/www/static:ro, media_data:/var/www/media:ro]
     depends_on: [web]
     networks: [rede_aplicacao]
-
 volumes:
   postgres_data:
   static_data:
-  localstack_persist_data:
-
+  media_data:
+  localstack_data:
 networks:
   rede_aplicacao:
     name: rede_aplicacao

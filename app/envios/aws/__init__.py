@@ -1,1 +1,1 @@
-"""Integrações com os serviços AWS simulados pelo LocalStack."""
+"""Integrações da aplicação com serviços AWS/LocalStack."""
