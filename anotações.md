@@ -145,11 +145,11 @@ Roda **a cada mensagem entregue pela fila**.
 | Linha | Marca | O que verifica |
 |---|---|---|
 | `ver-filas.sh:2` | `# SNS/SQS: inspeção do pipeline...` | Cabeçalho e variáveis |
-| `ver-filas.sh:20` | `# SNS/SQS: o tópico precisa existir...` | `sns list-topics` |
-| `ver-filas.sh:25` | `# SNS/SQS: confirma que a fila está inscrita` | `sns list-subscriptions` |
-| `ver-filas.sh:30` | `# SNS/SQS: RedrivePolicy/VisibilityTimeout...` | `sqs get-queue-attributes` da fila principal |
-| `ver-filas.sh:39` | `# SNS/SQS: mensagens acumuladas aqui = problema` | Atributos da **DLQ** |
-| `ver-filas.sh:48` | `# SNS/SQS: este mapeamento é o elo...` | `lambda list-event-source-mappings` |
+| `ver-filas.sh:53` | `# SNS/SQS: o tópico precisa existir...` | `sns list-topics` |
+| `ver-filas.sh:58` | `# SNS/SQS: confirma que a fila está inscrita` | `sns list-subscriptions` |
+| `ver-filas.sh:63` | `# SNS/SQS: RedrivePolicy/VisibilityTimeout...` | `sqs get-queue-attributes` da fila principal |
+| `ver-filas.sh:71` | `# SNS/SQS: mensagens acumuladas aqui = problema` | Atributos da **DLQ** |
+| `ver-filas.sh:79` | `# SNS/SQS: este mapeamento é o elo...` | `lambda list-event-source-mappings` |
 
 ---
 
