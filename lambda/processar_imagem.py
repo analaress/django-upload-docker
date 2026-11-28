@@ -1,6 +1,7 @@
 import io
 import os
 import posixpath
+import json
 from urllib.parse import unquote_plus
 
 import boto3
@@ -21,7 +22,13 @@ def handler(event, context):
     destino = os.getenv("S3_BUCKET_PROCESSADOS", "central-arquivos-processados")
 
     processados = []
-    for registro in event.get("Records", []):
+    registros = []
+    for mensagem in event.get("Records", []):
+        if mensagem.get("eventSource") == "aws:sqs":
+            registros.extend(json.loads(mensagem["body"]).get("Records", []))
+        else:
+            registros.append(mensagem)
+    for registro in registros:
         bucket = registro["s3"]["bucket"]["name"]
         chave = unquote_plus(registro["s3"]["object"]["key"])
         objeto = s3.get_object(Bucket=bucket, Key=chave)

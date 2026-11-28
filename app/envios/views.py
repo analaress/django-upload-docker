@@ -2,7 +2,7 @@ import uuid
 import posixpath
 from pathlib import Path
 
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, JsonResponse
 from django.contrib import messages
 from django.conf import settings
 from django.shortcuts import redirect, render
@@ -59,6 +59,22 @@ def visualizar_miniatura(request, arquivo_id: int):
     except (BotoCoreError, ClientError):
         raise Http404
     return FileResponse(objeto["Body"], content_type="image/jpeg")
+
+
+@login_obrigatorio
+def status_miniatura(request, arquivo_id: int):
+    registro = ArquivoEnviado.objects.filter(
+        id=arquivo_id,
+        proprietario_id=request.usuario["user_id"],
+    ).first()
+    if not registro or not registro.chave_s3:
+        return JsonResponse({"disponivel": False}, status=404)
+    extensao = Path(registro.nome_original).suffix.lower()
+    if extensao not in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff"}:
+        return JsonResponse({"disponivel": False, "processavel": False})
+    chave = posixpath.splitext(registro.chave_s3)[0] + "_miniatura.jpg"
+    disponivel = objeto_existe_s3(chave, bucket=settings.S3_BUCKET_PROCESSADOS)
+    return JsonResponse({"disponivel": disponivel, "processavel": True})
 
 
 @login_obrigatorio

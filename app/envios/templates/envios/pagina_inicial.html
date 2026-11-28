@@ -37,7 +37,7 @@
     {% if arquivos %}
     <ul class="lista">
         {% for arquivo in arquivos %}
-        <li class="item-arquivo">
+        <li class="item-arquivo" {% if arquivo.eh_imagem and not arquivo.miniatura_disponivel %}data-status-url="{% url 'status_miniatura' arquivo.id %}" data-miniatura-url="{% url 'visualizar_miniatura' arquivo.id %}" data-nome-arquivo="{{ arquivo.nome_original }}"{% endif %}>
             {% if arquivo.eh_imagem %}
             <div class="preview-arquivo">
                 {% if arquivo.miniatura_disponivel %}
@@ -60,8 +60,8 @@
                 <a class="badge-acao badge-visualizar" href="{% url 'visualizar_arquivo' arquivo.id %}" target="_blank" rel="noopener" aria-label="Visualizar {{ arquivo.nome_original }}" title="Visualizar arquivo">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-5 9.5-5 9.5 5 9.5 5-3.5 5-9.5 5-9.5-5-9.5-5Z" /><circle cx="12" cy="12" r="2.5" /></svg>
                 </a>
-                {% if arquivo.eh_imagem and arquivo.miniatura_disponivel %}
-                <a class="badge-acao badge-miniatura" href="{% url 'visualizar_miniatura' arquivo.id %}" target="_blank" rel="noopener" aria-label="Visualizar miniatura de {{ arquivo.nome_original }}" title="Visualizar miniatura JPG">
+                {% if arquivo.eh_imagem %}
+                <a class="badge-acao badge-miniatura {% if not arquivo.miniatura_disponivel %}oculto{% endif %}" href="{% url 'visualizar_miniatura' arquivo.id %}" target="_blank" rel="noopener" aria-label="Visualizar miniatura de {{ arquivo.nome_original }}" title="Visualizar miniatura JPG">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z" /><circle cx="8" cy="10" r="1.5" /><path d="m5 17 4-4 3 3 2-2 5 3" /></svg>
                 </a>
                 {% endif %}
@@ -97,6 +97,32 @@
         document.getElementById("texto-botao-enviar").textContent = "Enviando arquivo...";
         document.getElementById("indicador-upload").classList.add("visivel");
     });
+
+    function atualizarMiniaturas() {
+        document.querySelectorAll("[data-status-url]").forEach(function (item) {
+            fetch(item.dataset.statusUrl, { headers: { "X-Requested-With": "XMLHttpRequest" } })
+                .then(function (resposta) { return resposta.ok ? resposta.json() : null; })
+                .then(function (status) {
+                    if (!status || !status.disponivel) return;
+                    const preview = item.querySelector(".preview-arquivo");
+                    const botao = item.querySelector(".badge-miniatura");
+                    const imagem = document.createElement("img");
+                    imagem.className = "miniatura-arquivo visivel";
+                    imagem.src = preview.dataset.url + "?atualizado=" + Date.now();
+                    imagem.alt = "Prévia processada de " + item.dataset.nome;
+                    preview.replaceChildren(imagem);
+                    botao.classList.remove("oculto");
+                    item.removeAttribute("data-status-url");
+                });
+        });
+    }
+
+    document.querySelectorAll("[data-status-url]").forEach(function (item) {
+        const preview = item.querySelector(".preview-arquivo");
+        preview.dataset.url = item.dataset.miniaturaUrl;
+        item.dataset.nome = item.dataset.nomeArquivo;
+    });
+    if (document.querySelector("[data-status-url]")) setInterval(atualizarMiniaturas, 3000);
 
 </script>
 {% endblock %}

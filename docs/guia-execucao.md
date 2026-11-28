@@ -23,6 +23,8 @@ Navegador -> Nginx :8090 -> Django
 - **DynamoDB:** usuários e hashes das senhas.
 - **S3:** arquivos originais e miniaturas.
 - **Lambda:** processa imagens após o upload.
+- **SQS:** desacopla o evento de upload do processamento.
+- **API Gateway:** expõe o endpoint local `GET /status`.
 - **Nginx:** acesso da aplicação em `http://localhost:8090`.
 - **LocalStack:** simula AWS localmente.
 
@@ -89,6 +91,13 @@ Ao receber uma imagem no bucket original, a Lambda:
 3. salva uma miniatura JPEG no bucket processado.
 
 PDF, TXT, DOCX e PPTX continuam armazenados e disponíveis para download, mas não são processados pela Lambda.
+
+Verificar a fila e a API:
+
+```bash
+bash scripts/ver-sqs.sh
+bash scripts/ver-api-gateway.sh
+```
 
 O processamento é assíncrono e normalmente leva alguns segundos no LocalStack. A miniatura aparece somente depois que estiver disponível no bucket processado.
 
